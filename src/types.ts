@@ -12,6 +12,7 @@ export interface SystemMetrics {
 }
 
 export interface HudOverview {
+  app_version: string;
   metrics: SystemMetrics;
   active_tasks: number;
   mcp_online: boolean;

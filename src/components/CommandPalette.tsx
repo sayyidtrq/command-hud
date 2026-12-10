@@ -4,6 +4,7 @@ import {
   AppWindow,
   ArrowDown,
   ArrowUp,
+  ArrowUpRight,
   CheckCircle2,
   Circle,
   Clock,
@@ -38,7 +39,7 @@ import type {
   Task,
   TaskStatus,
 } from "../types";
-import { formatBytesCompact } from "../utils/format";
+import { formatBytesCompact, isNewerVersion } from "../utils/format";
 
 const TABS: Array<{ id: PaletteTab; label: string; keyHint: string }> = [
   { id: "shortcuts", label: "Shortcuts", keyHint: "Alt+1" },
@@ -74,6 +75,7 @@ export function CommandPalette() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
   const [mcpUrl, setMcpUrl] = useState("http://127.0.0.1:47821/mcp");
+  const [updateInfo, setUpdateInfo] = useState<{ tag: string; url: string } | null>(null);
 
   const [newTaskTitle, setNewTaskTitle] = useState("");
   const [newTaskPriority, setNewTaskPriority] = useState<number>(1);
@@ -123,6 +125,24 @@ export function CommandPalette() {
       if (!mounted) return;
       setMcpOnline(ov.mcp_online);
       setMcpUrl(ov.mcp_url);
+      fetch("https://api.github.com/repos/sayyidtrq/command-hud/releases/latest", {
+        headers: { Accept: "application/vnd.github+json" },
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((rel) => {
+          if (
+            mounted &&
+            rel &&
+            typeof rel.tag_name === "string" &&
+            typeof rel.html_url === "string" &&
+            isNewerVersion(rel.tag_name, ov.app_version)
+          ) {
+            setUpdateInfo({ tag: rel.tag_name, url: rel.html_url });
+          }
+        })
+        .catch(() => {
+          // Offline or rate-limited: stay silent.
+        });
     });
 
     Promise.all([
@@ -996,16 +1016,29 @@ export function CommandPalette() {
 
         {/* Footer */}
         <div className="px-4 py-2 border-t border-white/[0.07] bg-black/25 flex items-center justify-between text-[10px] font-mono-tabular text-[#8B92A5]">
-          <div className="flex items-center gap-1.5">
-            <Zap
-              className={clsx(
-                "w-3 h-3",
-                mcpOnline ? "text-[#10B981]" : "text-[#8B92A5]/50"
-              )}
-            />
-            <span>
-              MCP {mcpOnline ? "LIVE" : "OFFLINE"} · {mcpUrl}
-            </span>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Zap
+                className={clsx(
+                  "w-3 h-3",
+                  mcpOnline ? "text-[#10B981]" : "text-[#8B92A5]/50"
+                )}
+              />
+              <span>
+                MCP {mcpOnline ? "LIVE" : "OFFLINE"} · {mcpUrl}
+              </span>
+            </div>
+            {updateInfo && (
+              <button
+                type="button"
+                onClick={() => api.openReleaseUrl(updateInfo.url)}
+                title={`Download ${updateInfo.tag} from GitHub Releases`}
+                className="px-1.5 py-0.5 rounded bg-[#10B981]/15 hover:bg-[#10B981]/25 text-[#6EE7B7] border border-[#10B981]/30 flex items-center gap-0.5 transition-colors cursor-pointer"
+              >
+                <span>Update {updateInfo.tag}</span>
+                <ArrowUpRight className="w-3 h-3" />
+              </button>
+            )}
           </div>
           <div className="flex items-center gap-3">
             <span>↑↓ Nav · ↵ Run · Esc Close</span>

@@ -233,7 +233,7 @@ pub fn open_folder_with(folder_path: &str, target: &str) -> Result<String, Strin
 }
 
 #[cfg(windows)]
-fn open_url_external(url: &str) -> Result<String, String> {
+pub fn open_url_external(url: &str) -> Result<String, String> {
     validate_http_url(url)?;
     // Use rundll32 url.dll directly so there is zero cmd.exe shell interpolation.
     let child = Command::new("rundll32.exe")
@@ -244,7 +244,7 @@ fn open_url_external(url: &str) -> Result<String, String> {
 }
 
 #[cfg(not(windows))]
-fn open_url_external(url: &str) -> Result<String, String> {
+pub fn open_url_external(url: &str) -> Result<String, String> {
     validate_http_url(url)?;
     Ok(format!("URL validated: {url}"))
 }

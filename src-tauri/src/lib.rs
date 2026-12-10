@@ -21,7 +21,7 @@ use crate::inspector::{
 };
 use crate::shortcuts::{
     delete_shortcut, ensure_default_shortcuts, execute_shortcut, find_shortcut, load_shortcuts,
-    open_config_folder, open_folder_with, upsert_shortcut, ShortcutEntry,
+    open_config_folder, open_folder_with, open_url_external, upsert_shortcut, ShortcutEntry,
 };
 use crate::store::{AuditEntry, Store, Task};
 use crate::telemetry::{sample_snapshot, SystemMetrics, TelemetryState};
@@ -64,6 +64,7 @@ pub fn sync_pill_height(app: &tauri::AppHandle, ctx: &AppContext) {
 
 #[derive(Serialize)]
 pub struct HudOverview {
+    pub app_version: String,
     pub metrics: SystemMetrics,
     pub active_tasks: i64,
     pub mcp_online: bool,
@@ -125,6 +126,7 @@ fn get_hud_overview(ctx: State<Arc<AppContext>>) -> HudOverview {
     let metrics = ctx.telemetry.cached_or_fresh(Duration::from_secs(3));
     let active_tasks = ctx.store.count_active_tasks().unwrap_or(0);
     HudOverview {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
         metrics,
         active_tasks,
         mcp_online: ctx.mcp_online.load(Ordering::SeqCst),
@@ -132,6 +134,24 @@ fn get_hud_overview(ctx: State<Arc<AppContext>>) -> HudOverview {
         config_dir: ctx.config_dir.to_string_lossy().into_owned(),
         token_file: token_path(&ctx.config_dir).to_string_lossy().into_owned(),
     }
+}
+
+const RELEASE_URL_PREFIX: &str = "https://github.com/sayyidtrq/command-hud/releases";
+
+fn validate_release_url(url: &str) -> Result<(), String> {
+    if !url.starts_with(RELEASE_URL_PREFIX)
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("Refused to open URL outside CommandHUD GitHub releases.".to_string());
+    }
+    Ok(())
+}
+
+// shortcut: opens GitHub release page; upgrade to tauri-plugin-updater when signing keys are set up.
+#[tauri::command]
+fn open_release_url_cmd(url: String) -> Result<String, String> {
+    validate_release_url(&url)?;
+    open_url_external(&url)
 }
 
 #[tauri::command]
@@ -779,6 +799,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_hud_overview,
+            open_release_url_cmd,
             open_palette,
             hide_palette,
             hide_pill_cmd,
@@ -809,4 +830,22 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running CommandHUD");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_release_url;
+
+    #[test]
+    fn allows_only_command_hud_release_urls() {
+        assert!(validate_release_url(
+            "https://github.com/sayyidtrq/command-hud/releases/tag/v0.2.0"
+        )
+        .is_ok());
+        assert!(validate_release_url("https://evil.example/releases/v0.2.0").is_err());
+        assert!(validate_release_url(
+            "https://github.com/sayyidtrq/command-hud/releases/tag/v0.2.0 && calc.exe"
+        )
+        .is_err());
+    }
 }

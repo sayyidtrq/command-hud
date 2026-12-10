@@ -3,6 +3,7 @@ import {
   formatBytesCompact,
   formatPercent,
   formatSpeedCompact,
+  isNewerVersion,
   loadSeverity,
   memoryPercent,
 } from "./format";
@@ -28,5 +29,13 @@ describe("format utilities", () => {
     expect(formatSpeedCompact(512 * 1024)).toBe("512K");
     expect(formatSpeedCompact(2.4 * 1024 * 1024)).toBe("2.4M");
     expect(formatPercent(42.7)).toBe("43%");
+  });
+
+  it("compares semantic release versions safely", () => {
+    expect(isNewerVersion("v0.2.0", "0.1.0")).toBe(true);
+    expect(isNewerVersion("v1.0.0", "0.9.9")).toBe(true);
+    expect(isNewerVersion("v0.2.0", "0.2.0")).toBe(false);
+    expect(isNewerVersion("0.1.9", "0.2.0")).toBe(false);
+    expect(isNewerVersion("not-a-version", "0.2.0")).toBe(false);
   });
 });

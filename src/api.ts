@@ -61,6 +61,7 @@ export const api = {
   async getHudOverview(): Promise<HudOverview> {
     if (!isTauriRuntime()) {
       return {
+        app_version: "0.1.0",
         metrics: MOCK_METRICS,
         active_tasks: mockTasks.filter((t) => t.status !== "done").length,
         mcp_online: true,
@@ -90,6 +91,14 @@ export const api = {
   async quitApp(): Promise<void> {
     if (!isTauriRuntime()) return;
     return invoke("quit_app_cmd");
+  },
+
+  async openReleaseUrl(url: string): Promise<string> {
+    if (!isTauriRuntime()) {
+      window.open(url, "_blank", "noopener,noreferrer");
+      return url;
+    }
+    return invoke<string>("open_release_url_cmd", { url });
   },
 
   async listProcesses(
