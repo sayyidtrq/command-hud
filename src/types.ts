@@ -56,9 +56,12 @@ export interface Task {
   updated_at: number;
 }
 
+export type ShortcutKind = "folder" | "app" | "url" | "command";
+
 export interface ShortcutEntry {
   id: string;
   label: string;
+  kind: ShortcutKind;
   description: string;
   program: string;
   args: string[];

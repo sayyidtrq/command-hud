@@ -220,6 +220,7 @@ export const api = {
         {
           id: "open-terminal",
           label: "Open Windows Terminal",
+          kind: "app",
           description: "Launch a new Windows Terminal window",
           program: "wt.exe",
           args: [],
@@ -229,6 +230,7 @@ export const api = {
         {
           id: "nuke-node",
           label: "Kill All Node Processes",
+          kind: "command",
           description: "Force-stop every running node.exe process",
           program: "taskkill.exe",
           args: ["/F", "/IM", "node.exe"],
@@ -243,6 +245,24 @@ export const api = {
   async runShortcut(id: string): Promise<string> {
     if (!isTauriRuntime()) return `[Preview] Launched shortcut '${id}'`;
     return invoke<string>("run_shortcut_cmd", { id });
+  },
+
+  async upsertShortcut(entry: ShortcutEntry): Promise<ShortcutEntry[]> {
+    if (!isTauriRuntime()) return [entry];
+    return invoke<ShortcutEntry[]>("upsert_shortcut_cmd", { entry });
+  },
+
+  async deleteShortcut(id: string): Promise<ShortcutEntry[]> {
+    if (!isTauriRuntime()) return [];
+    return invoke<ShortcutEntry[]>("delete_shortcut_cmd", { id });
+  },
+
+  async openFolderWith(
+    id: string,
+    target: "explorer" | "vscode" | "terminal"
+  ): Promise<string> {
+    if (!isTauriRuntime()) return `[Preview] Opened '${id}' in ${target}`;
+    return invoke<string>("open_folder_with_cmd", { id, target });
   },
 
   async openConfigDir(): Promise<void> {

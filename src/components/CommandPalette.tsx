@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  AppWindow,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
   Circle,
   Clock,
+  Code2,
+  Folder,
   FolderOpen,
+  Globe,
   Network,
   Play,
   Plus,
@@ -29,6 +33,7 @@ import type {
   ProcessInfo,
   ProcessSortField,
   ShortcutEntry,
+  ShortcutKind,
   Task,
   TaskStatus,
 } from "../types";
@@ -55,6 +60,12 @@ export function CommandPalette() {
   const [loading, setLoading] = useState(false);
 
   const [shortcuts, setShortcuts] = useState<ShortcutEntry[]>([]);
+  const [shortcutFilter, setShortcutFilter] = useState<"all" | ShortcutKind>("all");
+  const [showAddShortcut, setShowAddShortcut] = useState(false);
+  const [newScKind, setNewScKind] = useState<ShortcutKind>("folder");
+  const [newScLabel, setNewScLabel] = useState("");
+  const [newScTarget, setNewScTarget] = useState("");
+  const [newScArgs, setNewScArgs] = useState("");
   const [ports, setPorts] = useState<ListeningPort[]>([]);
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
   const [procSortBy, setProcSortBy] = useState<ProcessSortField>("cpu");
@@ -155,15 +166,17 @@ export function CommandPalette() {
 
   const filteredShortcuts = useMemo(
     () =>
-      shortcuts.filter(
-        (s) =>
+      shortcuts.filter((s) => {
+        const matchesKind = shortcutFilter === "all" || s.kind === shortcutFilter;
+        const matchesQuery =
           !q ||
           s.label.toLowerCase().includes(q) ||
           s.id.toLowerCase().includes(q) ||
           s.description.toLowerCase().includes(q) ||
-          s.program.toLowerCase().includes(q)
-      ),
-    [shortcuts, q]
+          s.program.toLowerCase().includes(q);
+        return matchesKind && matchesQuery;
+      }),
+    [shortcuts, shortcutFilter, q]
   );
 
   const filteredPorts = useMemo(
@@ -215,6 +228,69 @@ export function CommandPalette() {
     try {
       const msg = await api.runShortcut(entry.id);
       setBanner({ tone: "ok", text: msg });
+    } catch (err) {
+      setBanner({ tone: "err", text: String(err) });
+    }
+  };
+
+  const handleOpenFolderWith = async (
+    id: string,
+    target: "explorer" | "vscode" | "terminal"
+  ) => {
+    try {
+      const msg = await api.openFolderWith(id, target);
+      setBanner({ tone: "ok", text: msg });
+    } catch (err) {
+      setBanner({ tone: "err", text: String(err) });
+    }
+  };
+
+  const handleAddShortcut = async () => {
+    const label = newScLabel.trim();
+    const program = newScTarget.trim();
+    if (!label || !program) {
+      setBanner({ tone: "err", text: "Label and path/target are required." });
+      return;
+    }
+    const slug = label
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 48);
+    const id = slug || `sc-${Date.now()}`;
+    const args =
+      newScKind === "app" || newScKind === "command"
+        ? newScArgs
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean)
+        : [];
+    try {
+      const updated = await api.upsertShortcut({
+        id,
+        label,
+        kind: newScKind,
+        description: "",
+        program,
+        args,
+        cwd: null,
+        requires_confirm: false,
+      });
+      setShortcuts(updated);
+      setNewScLabel("");
+      setNewScTarget("");
+      setNewScArgs("");
+      setShowAddShortcut(false);
+      setBanner({ tone: "ok", text: `Saved ${newScKind} shortcut '${label}'` });
+    } catch (err) {
+      setBanner({ tone: "err", text: String(err) });
+    }
+  };
+
+  const handleDeleteShortcut = async (id: string) => {
+    try {
+      setShortcuts(await api.deleteShortcut(id));
+      setBanner({ tone: "ok", text: `Removed shortcut '${id}'` });
     } catch (err) {
       setBanner({ tone: "err", text: String(err) });
     }
@@ -295,7 +371,8 @@ export function CommandPalette() {
       }
       if (
         document.activeElement === taskInputRef.current ||
-        document.activeElement?.getAttribute("data-local-ai-input") === "true"
+        document.activeElement?.getAttribute("data-local-ai-input") === "true" ||
+        document.activeElement?.getAttribute("data-shortcut-form-input") === "true"
       ) {
         return;
       }
@@ -391,17 +468,141 @@ export function CommandPalette() {
           </div>
 
           {tab === "shortcuts" && (
-            <button
-              type="button"
-              onClick={() => api.openConfigDir()}
-              title="Open shortcuts.toml & mcp.token folder"
-              className="px-2 py-1 rounded-lg text-[11px] text-[#8B92A5] hover:text-[#F3F4F6] hover:bg-white/5 flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              <span>Config</span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowAddShortcut((v) => !v)}
+                className={clsx(
+                  "px-2 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer",
+                  showAddShortcut
+                    ? "bg-[#38BDF8] text-[#0F1115]"
+                    : "bg-[#38BDF8]/15 text-[#38BDF8] hover:bg-[#38BDF8]/25"
+                )}
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => api.openConfigDir()}
+                title="Open shortcuts.toml & mcp.token folder"
+                className="px-2 py-1 rounded-lg text-[11px] text-[#8B92A5] hover:text-[#F3F4F6] hover:bg-white/5 flex items-center gap-1 transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>TOML</span>
+              </button>
+            </div>
           )}
         </div>
+
+        {/* Shortcut Filter Chips + Inline Add Form */}
+        {tab === "shortcuts" && (
+          <div className="border-b border-white/[0.06] bg-[#161922]/50">
+            <div className="px-4 py-1.5 flex items-center gap-1.5 text-[10px] font-mono-tabular">
+              {(
+                [
+                  { id: "all", label: "All" },
+                  { id: "folder", label: "Folders" },
+                  { id: "app", label: "Apps" },
+                  { id: "url", label: "URLs" },
+                  { id: "command", label: "Commands" },
+                ] as Array<{ id: "all" | ShortcutKind; label: string }>
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => {
+                    setShortcutFilter(chip.id);
+                    setSelectedIdx(0);
+                  }}
+                  className={clsx(
+                    "px-2 py-0.5 rounded-md transition-colors cursor-pointer",
+                    shortcutFilter === chip.id
+                      ? "bg-white/10 text-[#F3F4F6]"
+                      : "text-[#8B92A5] hover:text-[#D1D5DB]"
+                  )}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+
+            {showAddShortcut && (
+              <div className="px-4 pb-2.5 pt-1 space-y-2 border-t border-white/[0.05]">
+                <div className="flex items-center gap-1.5">
+                  {(["folder", "app", "url", "command"] as ShortcutKind[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setNewScKind(k)}
+                      className={clsx(
+                        "px-2 py-0.5 rounded text-[10px] uppercase font-mono-tabular cursor-pointer transition-colors",
+                        newScKind === k
+                          ? "bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/40"
+                          : "bg-[#0F1115] text-[#8B92A5] border border-white/10"
+                      )}
+                    >
+                      {k}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    data-shortcut-form-input="true"
+                    type="text"
+                    value={newScLabel}
+                    onChange={(e) => setNewScLabel(e.target.value)}
+                    placeholder="Label (e.g. Work Repo)"
+                    className="w-36 bg-[#0F1115] border border-white/10 rounded-md px-2 py-1 text-xs text-[#F3F4F6] placeholder-[#8B92A5]/60 focus:outline-none focus:border-[#38BDF8]/50"
+                  />
+                  <input
+                    data-shortcut-form-input="true"
+                    type="text"
+                    value={newScTarget}
+                    onChange={(e) => setNewScTarget(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddShortcut();
+                      }
+                    }}
+                    placeholder={
+                      newScKind === "folder"
+                        ? "C:\\Users\\sayyi\\Documents\\project"
+                        : newScKind === "url"
+                          ? "https://music.beel.my.id/search"
+                          : "wt.exe or executable path"
+                    }
+                    className="flex-1 bg-[#0F1115] border border-white/10 rounded-md px-2 py-1 text-xs font-mono-tabular text-[#F3F4F6] placeholder-[#8B92A5]/60 focus:outline-none focus:border-[#38BDF8]/50"
+                  />
+                  {(newScKind === "app" || newScKind === "command") && (
+                    <input
+                      data-shortcut-form-input="true"
+                      type="text"
+                      value={newScArgs}
+                      onChange={(e) => setNewScArgs(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddShortcut();
+                        }
+                      }}
+                      placeholder="args"
+                      className="w-24 bg-[#0F1115] border border-white/10 rounded-md px-2 py-1 text-xs font-mono-tabular text-[#F3F4F6] placeholder-[#8B92A5]/60 focus:outline-none focus:border-[#38BDF8]/50"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleAddShortcut}
+                    className="px-2.5 py-1 rounded-md bg-[#38BDF8] hover:bg-[#0EA5E9] text-[#0F1115] text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Status / Feedback Banner */}
         {banner && (
@@ -544,28 +745,82 @@ export function CommandPalette() {
                       : "bg-transparent border-transparent hover:bg-white/[0.03]"
                   )}
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-[#F3F4F6] truncate">
-                        {s.label}
-                      </span>
-                      <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/5 text-[#8B92A5]">
-                        {s.id}
-                      </span>
-                      {s.requires_confirm && (
-                        <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[#EF4444]/15 text-[#FCA5A5] flex items-center gap-1">
-                          <ShieldAlert className="w-2.5 h-2.5" />
-                          Confirm
-                        </span>
+                  <div className="min-w-0 flex items-center gap-2.5">
+                    <span className="text-[#38BDF8]/80 shrink-0">
+                      {s.kind === "folder" ? (
+                        <Folder className="w-4 h-4 text-[#F59E0B]" />
+                      ) : s.kind === "url" ? (
+                        <Globe className="w-4 h-4 text-[#10B981]" />
+                      ) : s.kind === "app" ? (
+                        <AppWindow className="w-4 h-4 text-[#38BDF8]" />
+                      ) : (
+                        <Terminal className="w-4 h-4 text-[#8B92A5]" />
                       )}
-                    </div>
-                    <div className="text-[11px] font-mono-tabular text-[#8B92A5] truncate mt-0.5">
-                      {s.program} {s.args.join(" ")}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-[#F3F4F6] truncate">
+                          {s.label}
+                        </span>
+                        <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/5 text-[#8B92A5]">
+                          {s.id}
+                        </span>
+                        {s.requires_confirm && (
+                          <span className="text-[10px] font-mono-tabular px-1.5 py-0.5 rounded bg-[#EF4444]/15 text-[#FCA5A5] flex items-center gap-1">
+                            <ShieldAlert className="w-2.5 h-2.5" />
+                            Confirm
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-mono-tabular text-[#8B92A5] truncate mt-0.5">
+                        {s.program} {s.args.join(" ")}
+                      </div>
                     </div>
                   </div>
-                  <span className="p-1.5 rounded-lg bg-[#38BDF8]/10 text-[#38BDF8] shrink-0">
-                    <Play className="w-3.5 h-3.5" />
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {s.kind === "folder" && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenFolderWith(s.id, "vscode");
+                          }}
+                          title="Open folder in VS Code"
+                          className="px-1.5 py-1 rounded-md bg-white/5 hover:bg-[#38BDF8]/20 text-[#9CA3AF] hover:text-[#38BDF8] text-[10px] font-mono-tabular flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Code2 className="w-3 h-3" />
+                          Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenFolderWith(s.id, "terminal");
+                          }}
+                          title="Open folder in Windows Terminal"
+                          className="px-1.5 py-1 rounded-md bg-white/5 hover:bg-[#38BDF8]/20 text-[#9CA3AF] hover:text-[#38BDF8] text-[10px] font-mono-tabular flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <Terminal className="w-3 h-3" />
+                          Term
+                        </button>
+                      </>
+                    )}
+                    <span className="p-1.5 rounded-lg bg-[#38BDF8]/10 text-[#38BDF8]">
+                      <Play className="w-3.5 h-3.5" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteShortcut(s.id);
+                      }}
+                      title="Delete shortcut"
+                      className="p-1.5 rounded-lg text-[#8B92A5] hover:text-[#EF4444] hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               ))
             ))}
