@@ -8,6 +8,7 @@ import type {
   ListeningPort,
   LocalAiReply,
   McpSetupInfo,
+  NowPlaying,
   OllamaStatus,
   PaletteTab,
   ProcessInfo,
@@ -345,6 +346,16 @@ export const api = {
     return invoke<string>("test_approval_toast_cmd");
   },
 
+  async getNowPlaying(): Promise<NowPlaying | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<NowPlaying | null>("get_now_playing_cmd");
+  },
+
+  async mediaControl(action: "toggle" | "next" | "prev"): Promise<NowPlaying | null> {
+    if (!isTauriRuntime()) return null;
+    return invoke<NowPlaying | null>("media_control_cmd", { action });
+  },
+
   async onMetrics(cb: (m: SystemMetrics) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<SystemMetrics>("sys://metrics", (e) => cb(e.payload));
@@ -383,5 +394,10 @@ export const api = {
   async onAuditUpdated(cb: () => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<boolean>("audit://updated", () => cb());
+  },
+
+  async onMediaUpdated(cb: (np: NowPlaying | null) => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<NowPlaying | null>("media://updated", (e) => cb(e.payload));
   },
 };

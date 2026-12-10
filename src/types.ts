@@ -121,6 +121,13 @@ export interface LocalAiReply {
   action: AiActionPreview | null;
 }
 
+export interface NowPlaying {
+  title: string;
+  artist: string;
+  source_app: string;
+  is_playing: boolean;
+}
+
 export type ProcessSortField = "cpu" | "memory" | "name" | "pid";
 
 export type PaletteTab = "shortcuts" | "ports" | "processes" | "tasks" | "ai";

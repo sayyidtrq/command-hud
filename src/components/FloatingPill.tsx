@@ -5,12 +5,17 @@ import {
   BatteryCharging,
   CheckSquare,
   Command,
+  Music,
+  Pause,
+  Play,
   ShieldAlert,
+  SkipBack,
+  SkipForward,
   Zap,
 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../api";
-import type { ApprovalRequest, SystemMetrics } from "../types";
+import type { ApprovalRequest, NowPlaying, SystemMetrics } from "../types";
 import {
   formatPercent,
   formatSpeedCompact,
@@ -47,6 +52,7 @@ export function FloatingPill() {
   const [activeTasks, setActiveTasks] = useState<number>(0);
   const [mcpOnline, setMcpOnline] = useState<boolean>(false);
   const [approval, setApproval] = useState<ApprovalRequest | null>(null);
+  const [nowPlaying, setNowPlaying] = useState<NowPlaying | null>(null);
   const [remainingMs, setRemainingMs] = useState<number>(0);
 
   useEffect(() => {
@@ -59,11 +65,13 @@ export function FloatingPill() {
       setActiveTasks(ov.active_tasks);
       setMcpOnline(ov.mcp_online);
     });
+    api.getNowPlaying().then((np) => mounted && setNowPlaying(np));
 
     Promise.all([
       api.onMetrics((m) => mounted && setMetrics(m)),
       api.onTasksUpdated((count) => mounted && setActiveTasks(count)),
       api.onMcpStatus((online) => mounted && setMcpOnline(online)),
+      api.onMediaUpdated((np) => mounted && setNowPlaying(np)),
       api.onApprovalRequest((req) => {
         if (!mounted) return;
         setApproval(req);
@@ -241,6 +249,63 @@ export function FloatingPill() {
           </button>
         </div>
       </div>
+
+      {/* Windows SMTC Now-Playing Strip (hidden while Tier-2 Approval Toast is active) */}
+      {!approval && nowPlaying && (
+        <div className="hud-pill-surface animate-toast-in h-8 w-full rounded-full px-3 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Music
+              className={clsx(
+                "w-3 h-3 shrink-0",
+                nowPlaying.is_playing ? "text-[#10B981]" : "text-[#8B92A5]"
+              )}
+            />
+            <span className="text-[#F3F4F6] truncate font-medium">
+              {nowPlaying.title}
+            </span>
+            {nowPlaying.artist && (
+              <span className="text-[#8B92A5] truncate text-[10px]">
+                · {nowPlaying.artist}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            {nowPlaying.source_app && (
+              <span className="text-[9px] font-mono-tabular px-1.5 py-0.5 rounded bg-white/5 text-[#8B92A5] mr-0.5">
+                {nowPlaying.source_app}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => api.mediaControl("prev").then((np) => setNowPlaying(np))}
+              title="Previous track"
+              className="p-1 rounded-full text-[#D1D5DB] hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <SkipBack className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => api.mediaControl("toggle").then((np) => setNowPlaying(np))}
+              title={nowPlaying.is_playing ? "Pause" : "Play"}
+              className="p-1 rounded-full bg-white/10 hover:bg-white/20 text-[#F3F4F6] transition-colors cursor-pointer"
+            >
+              {nowPlaying.is_playing ? (
+                <Pause className="w-3 h-3" />
+              ) : (
+                <Play className="w-3 h-3" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => api.mediaControl("next").then((np) => setNowPlaying(np))}
+              title="Next track"
+              className="p-1 rounded-full text-[#D1D5DB] hover:bg-white/10 transition-colors cursor-pointer"
+            >
+              <SkipForward className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tier-2 MCP Human-in-the-Loop Approval Toast */}
       {approval && (
