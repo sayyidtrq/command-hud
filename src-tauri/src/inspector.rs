@@ -33,7 +33,35 @@ pub struct KillResult {
     pub message: String,
 }
 
-pub fn list_top_processes(system: &Mutex<System>, limit: usize) -> Vec<ProcessInfo> {
+pub fn sort_processes(list: &mut [ProcessInfo], sort_by: &str, descending: bool) {
+    list.sort_by(|a, b| {
+        let ord = match sort_by {
+            "memory" => a
+                .memory_bytes
+                .cmp(&b.memory_bytes)
+                .then_with(|| a.cpu_usage.total_cmp(&b.cpu_usage)),
+            "name" => a
+                .name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.pid.cmp(&b.pid)),
+            "pid" => a.pid.cmp(&b.pid),
+            _ => a
+                .cpu_usage
+                .total_cmp(&b.cpu_usage)
+                .then_with(|| a.memory_bytes.cmp(&b.memory_bytes)),
+        };
+        let ordered = if descending { ord.reverse() } else { ord };
+        ordered.then_with(|| a.pid.cmp(&b.pid))
+    });
+}
+
+pub fn list_processes_sorted(
+    system: &Mutex<System>,
+    limit: usize,
+    sort_by: &str,
+    descending: bool,
+) -> Vec<ProcessInfo> {
     let mut sys = system.lock().unwrap_or_else(|e| e.into_inner());
     sys.refresh_processes(ProcessesToUpdate::All, true);
 
@@ -53,14 +81,13 @@ pub fn list_top_processes(system: &Mutex<System>, limit: usize) -> Vec<ProcessIn
         })
         .collect();
 
-    list.sort_by(|a, b| {
-        b.cpu_usage
-            .total_cmp(&a.cpu_usage)
-            .then_with(|| b.memory_bytes.cmp(&a.memory_bytes))
-            .then_with(|| a.pid.cmp(&b.pid))
-    });
+    sort_processes(&mut list, sort_by, descending);
     list.truncate(limit.clamp(1, 200));
     list
+}
+
+pub fn list_top_processes(system: &Mutex<System>, limit: usize) -> Vec<ProcessInfo> {
+    list_processes_sorted(system, limit, "cpu", true)
 }
 
 pub fn list_listening_ports(
@@ -248,4 +275,57 @@ pub fn kill_process_elevated(pid: u32) -> Result<String, String> {
 #[cfg(not(windows))]
 pub fn kill_process_elevated(_pid: u32) -> Result<String, String> {
     Err("On-demand UAC elevation is only supported on Windows.".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sort_processes, ProcessInfo};
+
+    fn sample_procs() -> Vec<ProcessInfo> {
+        vec![
+            ProcessInfo {
+                pid: 200,
+                name: "chrome.exe".into(),
+                cpu_usage: 5.0,
+                memory_bytes: 2_000,
+                start_time: 1,
+                exe_path: String::new(),
+            },
+            ProcessInfo {
+                pid: 100,
+                name: "node.exe".into(),
+                cpu_usage: 45.0,
+                memory_bytes: 500,
+                start_time: 1,
+                exe_path: String::new(),
+            },
+            ProcessInfo {
+                pid: 300,
+                name: "Code.exe".into(),
+                cpu_usage: 12.0,
+                memory_bytes: 1_200,
+                start_time: 1,
+                exe_path: String::new(),
+            },
+        ]
+    }
+
+    #[test]
+    fn sorts_by_cpu_memory_name_and_pid() {
+        let mut list = sample_procs();
+        sort_processes(&mut list, "cpu", true);
+        assert_eq!(list[0].pid, 100);
+
+        sort_processes(&mut list, "memory", true);
+        assert_eq!(list[0].pid, 200);
+
+        sort_processes(&mut list, "memory", false);
+        assert_eq!(list[0].pid, 100);
+
+        sort_processes(&mut list, "name", false);
+        assert_eq!(list[0].name, "chrome.exe");
+
+        sort_processes(&mut list, "pid", true);
+        assert_eq!(list[0].pid, 300);
+    }
 }

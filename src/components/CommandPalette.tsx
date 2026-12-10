@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Circle,
   Clock,
@@ -25,6 +27,7 @@ import type {
   ListeningPort,
   PaletteTab,
   ProcessInfo,
+  ProcessSortField,
   ShortcutEntry,
   Task,
   TaskStatus,
@@ -54,6 +57,8 @@ export function CommandPalette() {
   const [shortcuts, setShortcuts] = useState<ShortcutEntry[]>([]);
   const [ports, setPorts] = useState<ListeningPort[]>([]);
   const [processes, setProcesses] = useState<ProcessInfo[]>([]);
+  const [procSortBy, setProcSortBy] = useState<ProcessSortField>("cpu");
+  const [procSortDesc, setProcSortDesc] = useState<boolean>(true);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [mcpOnline, setMcpOnline] = useState(false);
   const [mcpUrl, setMcpUrl] = useState("http://127.0.0.1:47821/mcp");
@@ -73,7 +78,7 @@ export function CommandPalette() {
       } else if (targetTab === "ports") {
         setPorts(await api.listPorts());
       } else if (targetTab === "processes") {
-        setProcesses(await api.listProcesses(40));
+        setProcesses(await api.listProcesses(40, procSortBy, procSortDesc));
       } else if (targetTab === "tasks") {
         setTasks(await api.listTasks());
       }
@@ -82,7 +87,16 @@ export function CommandPalette() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [procSortBy, procSortDesc]);
+
+  const toggleProcessSort = (field: ProcessSortField) => {
+    if (procSortBy === field) {
+      setProcSortDesc((prev) => !prev);
+    } else {
+      setProcSortBy(field);
+      setProcSortDesc(true);
+    }
+  };
 
   useEffect(() => {
     loadActiveTab(tab);
@@ -417,6 +431,60 @@ export function CommandPalette() {
               >
                 <X className="w-3.5 h-3.5" />
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Sort Bar for Processes Tab */}
+        {tab === "processes" && (
+          <div className="px-4 py-1.5 border-b border-white/[0.06] flex items-center justify-between text-[10px] font-mono-tabular uppercase tracking-wider text-[#8B92A5] bg-[#161922]/50">
+            <div className="flex items-center gap-3">
+              {(["name", "pid"] as ProcessSortField[]).map((field) => (
+                <button
+                  key={field}
+                  type="button"
+                  onClick={() => toggleProcessSort(field)}
+                  className={clsx(
+                    "flex items-center gap-1 hover:text-[#F3F4F6] transition-colors cursor-pointer",
+                    procSortBy === field && "text-[#38BDF8]"
+                  )}
+                >
+                  <span>{field}</span>
+                  {procSortBy === field &&
+                    (procSortDesc ? (
+                      <ArrowDown className="w-3 h-3" />
+                    ) : (
+                      <ArrowUp className="w-3 h-3" />
+                    ))}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-3 pr-14">
+              {(
+                [
+                  { id: "cpu", label: "CPU", width: "w-12" },
+                  { id: "memory", label: "RAM", width: "w-14" },
+                ] as Array<{ id: ProcessSortField; label: string; width: string }>
+              ).map((col) => (
+                <button
+                  key={col.id}
+                  type="button"
+                  onClick={() => toggleProcessSort(col.id)}
+                  className={clsx(
+                    col.width,
+                    "flex items-center justify-end gap-1 hover:text-[#F3F4F6] transition-colors cursor-pointer",
+                    procSortBy === col.id && "text-[#38BDF8]"
+                  )}
+                >
+                  <span>{col.label}</span>
+                  {procSortBy === col.id &&
+                    (procSortDesc ? (
+                      <ArrowDown className="w-3 h-3" />
+                    ) : (
+                      <ArrowUp className="w-3 h-3" />
+                    ))}
+                </button>
+              ))}
             </div>
           </div>
         )}

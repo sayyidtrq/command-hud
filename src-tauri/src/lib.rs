@@ -14,8 +14,8 @@ use crate::ai_local::{
 use crate::approval::ApprovalBroker;
 use crate::config::{app_data_dir, db_path, ensure_mcp_token, mcp_port, shortcuts_path, token_path};
 use crate::inspector::{
-    kill_process_elevated, kill_process_safe, list_listening_ports, list_top_processes, KillResult,
-    ListeningPort, ProcessInfo,
+    kill_process_elevated, kill_process_safe, list_listening_ports, list_processes_sorted,
+    KillResult, ListeningPort, ProcessInfo,
 };
 use crate::shortcuts::{
     ensure_default_shortcuts, execute_shortcut, find_shortcut, load_shortcuts, open_config_folder,
@@ -129,8 +129,18 @@ fn hide_palette(app: tauri::AppHandle) {
 }
 
 #[tauri::command]
-fn list_processes_cmd(ctx: State<Arc<AppContext>>, limit: Option<usize>) -> Vec<ProcessInfo> {
-    list_top_processes(&ctx.telemetry.system, limit.unwrap_or(30))
+fn list_processes_cmd(
+    ctx: State<Arc<AppContext>>,
+    limit: Option<usize>,
+    sort_by: Option<String>,
+    descending: Option<bool>,
+) -> Vec<ProcessInfo> {
+    list_processes_sorted(
+        &ctx.telemetry.system,
+        limit.unwrap_or(40),
+        sort_by.as_deref().unwrap_or("cpu"),
+        descending.unwrap_or(true),
+    )
 }
 
 #[tauri::command]

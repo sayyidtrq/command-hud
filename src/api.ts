@@ -11,6 +11,7 @@ import type {
   OllamaStatus,
   PaletteTab,
   ProcessInfo,
+  ProcessSortField,
   ShortcutEntry,
   SystemMetrics,
   Task,
@@ -80,9 +81,13 @@ export const api = {
     return invoke("hide_palette");
   },
 
-  async listProcesses(limit = 40): Promise<ProcessInfo[]> {
+  async listProcesses(
+    limit = 40,
+    sortBy: ProcessSortField = "cpu",
+    descending = true
+  ): Promise<ProcessInfo[]> {
     if (!isTauriRuntime()) {
-      return [
+      const mock: ProcessInfo[] = [
         {
           pid: 14820,
           name: "node.exe",
@@ -100,8 +105,23 @@ export const api = {
           exe_path: "C:\\Users\\dev\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe",
         },
       ];
+      return mock.sort((a, b) => {
+        const cmp =
+          sortBy === "memory"
+            ? a.memory_bytes - b.memory_bytes
+            : sortBy === "name"
+              ? a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+              : sortBy === "pid"
+                ? a.pid - b.pid
+                : a.cpu_usage - b.cpu_usage;
+        return descending ? -cmp : cmp;
+      });
     }
-    return invoke<ProcessInfo[]>("list_processes_cmd", { limit });
+    return invoke<ProcessInfo[]>("list_processes_cmd", {
+      limit,
+      sortBy,
+      descending,
+    });
   },
 
   async listPorts(): Promise<ListeningPort[]> {

@@ -118,4 +118,6 @@ export interface LocalAiReply {
   action: AiActionPreview | null;
 }
 
+export type ProcessSortField = "cpu" | "memory" | "name" | "pid";
+
 export type PaletteTab = "shortcuts" | "ports" | "processes" | "tasks" | "ai";
