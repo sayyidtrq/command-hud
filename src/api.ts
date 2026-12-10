@@ -61,7 +61,7 @@ export const api = {
   async getHudOverview(): Promise<HudOverview> {
     if (!isTauriRuntime()) {
       return {
-        app_version: "0.1.0",
+        app_version: "0.2.0",
         metrics: MOCK_METRICS,
         active_tasks: mockTasks.filter((t) => t.status !== "done").length,
         mcp_online: true,

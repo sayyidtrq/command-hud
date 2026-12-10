@@ -1,6 +1,6 @@
 [package]
 name = "command-hud"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lightweight Windows floating HUD, port sniper, task runner, and local MCP bridge"
 authors = ["Sayyid Tariq", "Andrew Wang Dev <me@andrewwangdev.com>"]
 edition = "2021"
