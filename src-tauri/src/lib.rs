@@ -28,9 +28,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
+use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_window_state::{Builder as WindowStateBuilder, StateFlags};
 
@@ -472,10 +473,23 @@ pub fn run() {
                 true,
                 None::<&str>,
             )?;
+            let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
+            let autostart_i = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Start with Windows",
+                true,
+                autostart_enabled,
+                None::<&str>,
+            )?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit CommandHUD", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show_i, &palette_i, &config_i, &quit_i])?;
+            let menu = Menu::with_items(
+                app,
+                &[&show_i, &palette_i, &config_i, &autostart_i, &quit_i],
+            )?;
 
             let tray_config_dir = dir.clone();
+            let tray_autostart_item = autostart_i.clone();
             let mut tray_builder = TrayIconBuilder::new()
                 .menu(&menu)
                 .show_menu_on_left_click(false)
@@ -492,6 +506,20 @@ pub fn run() {
                     "palette" => open_palette_tab(app, None),
                     "config" => {
                         let _ = open_config_folder(&tray_config_dir);
+                    }
+                    "autostart" => {
+                        let mgr = app.autolaunch();
+                        let currently = mgr.is_enabled().unwrap_or(false);
+                        let res = if currently {
+                            mgr.disable()
+                        } else {
+                            mgr.enable()
+                        };
+                        if let Err(e) = res {
+                            eprintln!("[CommandHUD] Autostart toggle failed: {e}");
+                        }
+                        let now_enabled = mgr.is_enabled().unwrap_or(currently);
+                        let _ = tray_autostart_item.set_checked(now_enabled);
                     }
                     "quit" => app.exit(0),
                     _ => {}
