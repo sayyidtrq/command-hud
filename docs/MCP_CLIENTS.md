@@ -15,7 +15,7 @@ Recommended for **Claude Desktop** and any client that spawns local MCP binaries
 {
   "mcpServers": {
     "command-hud": {
-      "command": "C:\\Users\\sayyi\\Documents\\project\\new-repo\\src-tauri\\target\\release\\command-hud.exe",
+      "command": "C:\\path\\to\\command-hud.exe",
       "args": ["--mcp-stdio"]
     }
   }
@@ -24,7 +24,7 @@ Recommended for **Claude Desktop** and any client that spawns local MCP binaries
 
 ### Claude Code
 ```powershell
-claude mcp add command-hud -- "C:\Users\sayyi\Documents\project\new-repo\src-tauri\target\release\command-hud.exe" --mcp-stdio
+claude mcp add command-hud -- "C:\path\to\command-hud.exe" --mcp-stdio
 ```
 
 ### Gemini CLI (`~/.gemini/settings.json`)
@@ -32,7 +32,7 @@ claude mcp add command-hud -- "C:\Users\sayyi\Documents\project\new-repo\src-tau
 {
   "mcpServers": {
     "command-hud": {
-      "command": "C:\\Users\\sayyi\\Documents\\project\\new-repo\\src-tauri\\target\\release\\command-hud.exe",
+      "command": "C:\\path\\to\\command-hud.exe",
       "args": ["--mcp-stdio"]
     }
   }
@@ -42,7 +42,7 @@ claude mcp add command-hud -- "C:\Users\sayyi\Documents\project\new-repo\src-tau
 ### Codex CLI (`~/.codex/config.toml`)
 ```toml
 [mcp_servers.command-hud]
-command = "C:\\Users\\sayyi\\Documents\\project\\new-repo\\src-tauri\\target\\release\\command-hud.exe"
+command = "C:\\path\\to\\command-hud.exe"
 args = ["--mcp-stdio"]
 ```
 
