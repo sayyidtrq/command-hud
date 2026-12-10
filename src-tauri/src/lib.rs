@@ -1,0 +1,505 @@
+pub mod approval;
+pub mod config;
+pub mod inspector;
+pub mod mcp_server;
+pub mod mcp_stdio;
+pub mod shortcuts;
+pub mod store;
+pub mod telemetry;
+
+use crate::approval::ApprovalBroker;
+use crate::config::{app_data_dir, db_path, ensure_mcp_token, mcp_port, shortcuts_path, token_path};
+use crate::inspector::{
+    kill_process_elevated, kill_process_safe, list_listening_ports, list_top_processes, KillResult,
+    ListeningPort, ProcessInfo,
+};
+use crate::shortcuts::{
+    ensure_default_shortcuts, execute_shortcut, find_shortcut, load_shortcuts, open_config_folder,
+    ShortcutEntry,
+};
+use crate::store::{AuditEntry, Store, Task};
+use crate::telemetry::{sample_snapshot, SystemMetrics, TelemetryState};
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State};
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_window_state::{Builder as WindowStateBuilder, StateFlags};
+
+pub struct AppContext {
+    pub telemetry: TelemetryState,
+    pub store: Store,
+    pub approvals: ApprovalBroker,
+    pub config_dir: PathBuf,
+    pub mcp_port: u16,
+    pub mcp_token: String,
+    pub mcp_online: AtomicBool,
+}
+
+#[derive(Serialize)]
+pub struct HudOverview {
+    pub metrics: SystemMetrics,
+    pub active_tasks: i64,
+    pub mcp_online: bool,
+    pub mcp_url: String,
+    pub config_dir: String,
+    pub token_file: String,
+}
+
+fn show_pill(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("pill") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        if let Some(ctx) = app.try_state::<Arc<AppContext>>() {
+            ctx.telemetry.notify_wakeup();
+        }
+    }
+}
+
+fn open_palette_tab(app: &tauri::AppHandle, tab: Option<&str>) {
+    if let Some(window) = app.get_webview_window("palette") {
+        let _ = window.center();
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        if let Some(t) = tab {
+            let _ = app.emit("palette://focus-tab", t);
+        } else {
+            let _ = app.emit("palette://opened", true);
+        }
+    }
+}
+
+fn toggle_palette(app: &tauri::AppHandle, tab: Option<&str>) {
+    if let Some(window) = app.get_webview_window("palette") {
+        let visible = window.is_visible().unwrap_or(false);
+        if visible && tab.is_none() {
+            let _ = window.hide();
+        } else {
+            open_palette_tab(app, tab);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_hud_overview(ctx: State<Arc<AppContext>>) -> HudOverview {
+    let metrics = ctx.telemetry.cached_or_fresh(Duration::from_secs(3));
+    let active_tasks = ctx.store.count_active_tasks().unwrap_or(0);
+    HudOverview {
+        metrics,
+        active_tasks,
+        mcp_online: ctx.mcp_online.load(Ordering::SeqCst),
+        mcp_url: format!("http://127.0.0.1:{}/mcp", ctx.mcp_port),
+        config_dir: ctx.config_dir.to_string_lossy().into_owned(),
+        token_file: token_path(&ctx.config_dir).to_string_lossy().into_owned(),
+    }
+}
+
+#[tauri::command]
+fn open_palette(app: tauri::AppHandle, tab: Option<String>) {
+    toggle_palette(&app, tab.as_deref());
+}
+
+#[tauri::command]
+fn hide_palette(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("palette") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn list_processes_cmd(ctx: State<Arc<AppContext>>, limit: Option<usize>) -> Vec<ProcessInfo> {
+    list_top_processes(&ctx.telemetry.system, limit.unwrap_or(30))
+}
+
+#[tauri::command]
+fn list_ports_cmd(
+    ctx: State<Arc<AppContext>>,
+    port_min: Option<u16>,
+    port_max: Option<u16>,
+) -> Result<Vec<ListeningPort>, String> {
+    list_listening_ports(&ctx.telemetry.system, port_min, port_max)
+}
+
+#[tauri::command]
+fn kill_process_cmd(
+    ctx: State<Arc<AppContext>>,
+    pid: u32,
+    start_time: u64,
+) -> KillResult {
+    let res = kill_process_safe(&ctx.telemetry.system, pid, start_time);
+    let outcome = if res.killed {
+        "ok"
+    } else if res.access_denied {
+        "access_denied"
+    } else {
+        "failed"
+    };
+    let _ = ctx.store.log_audit(
+        "ui",
+        "kill_process",
+        Some(&format!("pid={pid},start_time={start_time}")),
+        outcome,
+    );
+    res
+}
+
+#[tauri::command]
+fn kill_process_admin_cmd(ctx: State<Arc<AppContext>>, pid: u32) -> Result<String, String> {
+    let res = kill_process_elevated(pid);
+    let _ = ctx.store.log_audit(
+        "ui",
+        "kill_process_admin",
+        Some(&format!("pid={pid}")),
+        if res.is_ok() { "ok" } else { "denied_or_failed" },
+    );
+    res
+}
+
+#[tauri::command]
+fn list_tasks_cmd(ctx: State<Arc<AppContext>>, status: Option<String>) -> Result<Vec<Task>, String> {
+    ctx.store.list_tasks(status.as_deref())
+}
+
+#[tauri::command]
+fn add_task_cmd(
+    app: tauri::AppHandle,
+    ctx: State<Arc<AppContext>>,
+    title: String,
+    priority: Option<i32>,
+    shortcut_id: Option<String>,
+) -> Result<Task, String> {
+    let task = ctx
+        .store
+        .add_task(&title, priority, shortcut_id.as_deref())?;
+    let _ = ctx
+        .store
+        .log_audit("ui", "add_task", Some(&title), "ok");
+    let count = ctx.store.count_active_tasks().unwrap_or(0);
+    let _ = app.emit("tasks://updated", count);
+    Ok(task)
+}
+
+#[tauri::command]
+fn update_task_status_cmd(
+    app: tauri::AppHandle,
+    ctx: State<Arc<AppContext>>,
+    id: i64,
+    status: String,
+) -> Result<Task, String> {
+    let task = ctx.store.update_task_status(id, &status)?;
+    let _ = ctx.store.log_audit(
+        "ui",
+        "update_task_status",
+        Some(&format!("id={id},status={status}")),
+        "ok",
+    );
+    let count = ctx.store.count_active_tasks().unwrap_or(0);
+    let _ = app.emit("tasks://updated", count);
+    Ok(task)
+}
+
+#[tauri::command]
+fn delete_task_cmd(
+    app: tauri::AppHandle,
+    ctx: State<Arc<AppContext>>,
+    id: i64,
+) -> Result<bool, String> {
+    let removed = ctx.store.delete_task(id)?;
+    let _ = ctx
+        .store
+        .log_audit("ui", "delete_task", Some(&format!("id={id}")), "ok");
+    let count = ctx.store.count_active_tasks().unwrap_or(0);
+    let _ = app.emit("tasks://updated", count);
+    Ok(removed)
+}
+
+#[tauri::command]
+fn list_shortcuts_cmd(ctx: State<Arc<AppContext>>) -> Result<Vec<ShortcutEntry>, String> {
+    load_shortcuts(&shortcuts_path(&ctx.config_dir))
+}
+
+#[tauri::command]
+fn run_shortcut_cmd(ctx: State<Arc<AppContext>>, id: String) -> Result<String, String> {
+    let entry = find_shortcut(&shortcuts_path(&ctx.config_dir), &id)?;
+    let res = execute_shortcut(&entry);
+    let _ = ctx.store.log_audit(
+        "ui",
+        "run_shortcut",
+        Some(&id),
+        if res.is_ok() { "ok" } else { "error" },
+    );
+    res
+}
+
+#[tauri::command]
+fn open_config_dir_cmd(ctx: State<Arc<AppContext>>) -> Result<(), String> {
+    open_config_folder(&ctx.config_dir)
+}
+
+#[tauri::command]
+fn list_audit_cmd(ctx: State<Arc<AppContext>>, limit: Option<usize>) -> Result<Vec<AuditEntry>, String> {
+    ctx.store.list_audit(limit.unwrap_or(30))
+}
+
+#[tauri::command]
+fn resolve_approval_cmd(
+    ctx: State<Arc<AppContext>>,
+    id: String,
+    approved: bool,
+) -> bool {
+    ctx.approvals.resolve(&id, approved)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_pill(app);
+            open_palette_tab(app, None);
+        }))
+        .plugin(
+            WindowStateBuilder::default()
+                .with_state_flags(StateFlags::POSITION)
+                .with_denylist(&["palette"])
+                .build(),
+        )
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart"]),
+        ))
+        .setup(|app| {
+            let dir = app_data_dir();
+            let _ = ensure_default_shortcuts(&shortcuts_path(&dir));
+            let token = ensure_mcp_token(&dir).unwrap_or_else(|_| "fallback-local-token".into());
+            let store = Store::open(&db_path(&dir))
+                .expect("failed initializing CommandHUD SQLite store");
+
+            let ctx = Arc::new(AppContext {
+                telemetry: TelemetryState::new(),
+                store,
+                approvals: ApprovalBroker::new(),
+                config_dir: dir.clone(),
+                mcp_port: mcp_port(),
+                mcp_token: token,
+                mcp_online: AtomicBool::new(false),
+            });
+
+            app.manage(ctx.clone());
+
+            // Global shortcuts: Alt+Shift+Space (Palette), Alt+Shift+T (Quick Tasks)
+            let palette_hotkey =
+                Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::Space);
+            let tasks_hotkey = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyT);
+
+            app.handle().plugin(
+                tauri_plugin_global_shortcut::Builder::new()
+                    .with_handler(move |app, shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            if shortcut == &palette_hotkey {
+                                toggle_palette(app, None);
+                            } else if shortcut == &tasks_hotkey {
+                                open_palette_tab(app, Some("tasks"));
+                            }
+                        }
+                    })
+                    .build(),
+            )?;
+
+            if let Err(e) = app.global_shortcut().register(palette_hotkey) {
+                eprintln!("[CommandHUD] Could not register Alt+Shift+Space: {e}");
+            }
+            if let Err(e) = app.global_shortcut().register(tasks_hotkey) {
+                eprintln!("[CommandHUD] Could not register Alt+Shift+T: {e}");
+            }
+
+            // System Tray
+            let show_i = MenuItem::with_id(app, "show", "Toggle Floating Pill", true, None::<&str>)?;
+            let palette_i = MenuItem::with_id(
+                app,
+                "palette",
+                "Open Command Palette (Alt+Shift+Space)",
+                true,
+                None::<&str>,
+            )?;
+            let config_i = MenuItem::with_id(
+                app,
+                "config",
+                "Open Config & Shortcuts Folder",
+                true,
+                None::<&str>,
+            )?;
+            let quit_i = MenuItem::with_id(app, "quit", "Quit CommandHUD", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show_i, &palette_i, &config_i, &quit_i])?;
+
+            let tray_config_dir = dir.clone();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "show" => {
+                        if let Some(w) = app.get_webview_window("pill") {
+                            if w.is_visible().unwrap_or(false) {
+                                let _ = w.hide();
+                            } else {
+                                show_pill(app);
+                            }
+                        }
+                    }
+                    "palette" => open_palette_tab(app, None),
+                    "config" => {
+                        let _ = open_config_folder(&tray_config_dir);
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        toggle_palette(tray.app_handle(), None);
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _ = tray_builder.build(app);
+
+            // Show floating pill unless launched silently via --autostart
+            let silent = std::env::args().any(|a| a == "--autostart");
+            if !silent {
+                show_pill(app.handle());
+            }
+
+            // Spawn embedded hardened Streamable HTTP MCP server
+            let mcp_ctx = ctx.clone();
+            let mcp_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                mcp_server::start_server(mcp_ctx, mcp_app).await;
+            });
+
+            // Background 1 Hz telemetry streamer (pauses via Condvar when pill is hidden)
+            let app_handle = app.handle().clone();
+            let stream_ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let mut last_instant = Instant::now();
+                let mut last_rx: u64 = 0;
+                let mut last_tx: u64 = 0;
+                let mut is_first = true;
+
+                loop {
+                    {
+                        let (lock, cvar) = &*stream_ctx.telemetry.wakeup;
+                        let mut notified = lock.lock().unwrap_or_else(|e| e.into_inner());
+                        if !*notified {
+                            let res = cvar
+                                .wait_timeout(notified, Duration::from_secs(1))
+                                .unwrap_or_else(|e| e.into_inner());
+                            notified = res.0;
+                        }
+                        *notified = false;
+                    }
+
+                    let pill_visible = app_handle
+                        .get_webview_window("pill")
+                        .map(|w| {
+                            w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                        })
+                        .unwrap_or(false);
+
+                    if !pill_visible {
+                        is_first = true;
+                        continue;
+                    }
+
+                    let mut snapshot = {
+                        let mut sys = stream_ctx
+                            .telemetry
+                            .system
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        let mut networks = stream_ctx
+                            .telemetry
+                            .networks
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        sample_snapshot(&mut sys, &mut networks, 0, 0)
+                    };
+
+                    let now = Instant::now();
+                    let elapsed = now.duration_since(last_instant).as_secs_f64();
+                    last_instant = now;
+
+                    let (rx_speed, tx_speed) = if is_first {
+                        is_first = false;
+                        last_rx = snapshot.total_rx;
+                        last_tx = snapshot.total_tx;
+                        (0, 0)
+                    } else if elapsed > 0.0 {
+                        let rx_diff = snapshot.total_rx.saturating_sub(last_rx);
+                        let tx_diff = snapshot.total_tx.saturating_sub(last_tx);
+                        last_rx = snapshot.total_rx;
+                        last_tx = snapshot.total_tx;
+                        (
+                            (rx_diff as f64 / elapsed).round() as u64,
+                            (tx_diff as f64 / elapsed).round() as u64,
+                        )
+                    } else {
+                        (0, 0)
+                    };
+
+                    snapshot.rx_speed = rx_speed;
+                    snapshot.tx_speed = tx_speed;
+
+                    if let Ok(mut cached) = stream_ctx.telemetry.latest_metrics.lock() {
+                        *cached = snapshot.clone();
+                    }
+                    if let Ok(mut ts) = stream_ctx.telemetry.last_sampled_at.lock() {
+                        *ts = Instant::now();
+                    }
+
+                    let _ = app_handle.emit("sys://metrics", &snapshot);
+                }
+            });
+
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                let _ = window.hide();
+                api.prevent_close();
+            }
+            tauri::WindowEvent::Focused(false) if window.label() == "palette" => {
+                let _ = window.hide();
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_hud_overview,
+            open_palette,
+            hide_palette,
+            list_processes_cmd,
+            list_ports_cmd,
+            kill_process_cmd,
+            kill_process_admin_cmd,
+            list_tasks_cmd,
+            add_task_cmd,
+            update_task_status_cmd,
+            delete_task_cmd,
+            list_shortcuts_cmd,
+            run_shortcut_cmd,
+            open_config_dir_cmd,
+            list_audit_cmd,
+            resolve_approval_cmd
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running CommandHUD");
+}

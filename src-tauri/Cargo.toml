@@ -1,0 +1,42 @@
+[package]
+name = "command-hud"
+version = "0.1.0"
+description = "Lightweight Windows floating HUD, port sniper, task runner, and local MCP bridge"
+authors = ["Sayyid Tariq", "Andrew Wang Dev <me@andrewwangdev.com>"]
+edition = "2021"
+license = "MIT"
+
+[lib]
+name = "command_hud_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-window-state = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-global-shortcut = "2"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+
+sysinfo = "0.37.2"
+netstat2 = "0.11"
+rusqlite = { version = "0.32", features = ["bundled"] }
+dirs = "6"
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
+
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+axum = "0.8"
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
