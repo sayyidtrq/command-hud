@@ -18,8 +18,8 @@ use crate::inspector::{
     KillResult, ListeningPort, ProcessInfo,
 };
 use crate::shortcuts::{
-    ensure_default_shortcuts, execute_shortcut, find_shortcut, load_shortcuts, open_config_folder,
-    ShortcutEntry,
+    delete_shortcut, ensure_default_shortcuts, execute_shortcut, find_shortcut, load_shortcuts,
+    open_config_folder, open_folder_with, upsert_shortcut, ShortcutEntry,
 };
 use crate::store::{AuditEntry, Store, Task};
 use crate::telemetry::{sample_snapshot, SystemMetrics, TelemetryState};
@@ -259,6 +259,47 @@ fn run_shortcut_cmd(ctx: State<Arc<AppContext>>, id: String) -> Result<String, S
         "ui",
         "run_shortcut",
         Some(&id),
+        if res.is_ok() { "ok" } else { "error" },
+    );
+    res
+}
+
+#[tauri::command]
+fn upsert_shortcut_cmd(
+    ctx: State<Arc<AppContext>>,
+    entry: ShortcutEntry,
+) -> Result<Vec<ShortcutEntry>, String> {
+    let id = entry.id.clone();
+    let list = upsert_shortcut(&shortcuts_path(&ctx.config_dir), entry)?;
+    let _ = ctx.store.log_audit("ui", "upsert_shortcut", Some(&id), "ok");
+    Ok(list)
+}
+
+#[tauri::command]
+fn delete_shortcut_cmd(
+    ctx: State<Arc<AppContext>>,
+    id: String,
+) -> Result<Vec<ShortcutEntry>, String> {
+    let list = delete_shortcut(&shortcuts_path(&ctx.config_dir), &id)?;
+    let _ = ctx.store.log_audit("ui", "delete_shortcut", Some(&id), "ok");
+    Ok(list)
+}
+
+#[tauri::command]
+fn open_folder_with_cmd(
+    ctx: State<Arc<AppContext>>,
+    id: String,
+    target: String,
+) -> Result<String, String> {
+    let entry = find_shortcut(&shortcuts_path(&ctx.config_dir), &id)?;
+    if entry.kind != "folder" {
+        return Err(format!("Shortcut '{id}' is not a folder shortcut."));
+    }
+    let res = open_folder_with(&entry.program, &target);
+    let _ = ctx.store.log_audit(
+        "ui",
+        "open_folder_with",
+        Some(&format!("id={id},target={target}")),
         if res.is_ok() { "ok" } else { "error" },
     );
     res
@@ -663,6 +704,9 @@ pub fn run() {
             delete_task_cmd,
             list_shortcuts_cmd,
             run_shortcut_cmd,
+            upsert_shortcut_cmd,
+            delete_shortcut_cmd,
+            open_folder_with_cmd,
             open_config_dir_cmd,
             list_audit_cmd,
             resolve_approval_cmd,
