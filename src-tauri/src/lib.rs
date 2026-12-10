@@ -4,6 +4,7 @@ pub mod config;
 pub mod inspector;
 pub mod mcp_server;
 pub mod mcp_stdio;
+pub mod media;
 pub mod shortcuts;
 pub mod store;
 pub mod telemetry;
@@ -12,6 +13,7 @@ use crate::ai_local::{
     ask_local_ollama, get_ollama_status, start_ollama_daemon, LocalAiReply, OllamaStatus,
 };
 use crate::approval::ApprovalBroker;
+use crate::media::{control_media, get_now_playing, NowPlaying};
 use crate::config::{app_data_dir, db_path, ensure_mcp_token, mcp_port, shortcuts_path, token_path};
 use crate::inspector::{
     kill_process_elevated, kill_process_safe, list_listening_ports, list_processes_sorted,
@@ -43,6 +45,21 @@ pub struct AppContext {
     pub mcp_port: u16,
     pub mcp_token: String,
     pub mcp_online: AtomicBool,
+    pub approval_active: AtomicBool,
+    pub media_active: AtomicBool,
+}
+
+pub fn sync_pill_height(app: &tauri::AppHandle, ctx: &AppContext) {
+    let height = if ctx.approval_active.load(Ordering::SeqCst) {
+        168.0
+    } else if ctx.media_active.load(Ordering::SeqCst) {
+        86.0
+    } else {
+        48.0
+    };
+    if let Some(pill) = app.get_webview_window("pill") {
+        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, height)));
+    }
 }
 
 #[derive(Serialize)]
@@ -409,8 +426,9 @@ async fn test_approval_toast_cmd(
         15,
     );
 
+    ctx.approval_active.store(true, Ordering::SeqCst);
+    sync_pill_height(&app, &ctx);
     if let Some(pill) = app.get_webview_window("pill") {
-        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, 168.0)));
         let _ = pill.unminimize();
         let _ = pill.show();
     }
@@ -419,9 +437,8 @@ async fn test_approval_toast_cmd(
     let approved = ctx.approvals.await_decision(&req.id, rx, req.ttl_secs).await;
 
     let _ = app.emit("hud://approval-resolved", &req.id);
-    if let Some(pill) = app.get_webview_window("pill") {
-        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, 48.0)));
-    }
+    ctx.approval_active.store(false, Ordering::SeqCst);
+    sync_pill_height(&app, &ctx);
 
     let outcome = if approved { "approved" } else { "denied_or_timeout" };
     let _ = ctx
@@ -434,6 +451,34 @@ async fn test_approval_toast_cmd(
     } else {
         "Approval toast test: DENIED or timed out.".to_string()
     })
+}
+
+#[tauri::command]
+async fn get_now_playing_cmd(
+    app: tauri::AppHandle,
+    ctx: State<'_, Arc<AppContext>>,
+) -> Result<Option<NowPlaying>, String> {
+    let np = get_now_playing().await;
+    let has_media = np.is_some();
+    if ctx.media_active.swap(has_media, Ordering::SeqCst) != has_media {
+        sync_pill_height(&app, &ctx);
+    }
+    Ok(np)
+}
+
+#[tauri::command]
+async fn media_control_cmd(
+    app: tauri::AppHandle,
+    ctx: State<'_, Arc<AppContext>>,
+    action: String,
+) -> Result<Option<NowPlaying>, String> {
+    control_media(&action).await?;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let np = get_now_playing().await;
+    ctx.media_active.store(np.is_some(), Ordering::SeqCst);
+    sync_pill_height(&app, &ctx);
+    let _ = app.emit("media://updated", &np);
+    Ok(np)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -468,6 +513,8 @@ pub fn run() {
                 mcp_port: mcp_port(),
                 mcp_token: token,
                 mcp_online: AtomicBool::new(false),
+                approval_active: AtomicBool::new(false),
+                media_active: AtomicBool::new(false),
             });
 
             app.manage(ctx.clone());
@@ -594,6 +641,34 @@ pub fn run() {
                 mcp_server::start_server(mcp_ctx, mcp_app).await;
             });
 
+            // Background Windows SMTC poller (only emits on state change, pauses when pill hidden)
+            let media_ctx = ctx.clone();
+            let media_app = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let mut last: Option<NowPlaying> = None;
+                let mut interval = tokio::time::interval(Duration::from_secs(2));
+                loop {
+                    interval.tick().await;
+                    let pill_visible = media_app
+                        .get_webview_window("pill")
+                        .map(|w| {
+                            w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)
+                        })
+                        .unwrap_or(false);
+                    if !pill_visible {
+                        continue;
+                    }
+                    let current = get_now_playing().await;
+                    if current != last {
+                        let has_media = current.is_some();
+                        media_ctx.media_active.store(has_media, Ordering::SeqCst);
+                        sync_pill_height(&media_app, &media_ctx);
+                        let _ = media_app.emit("media://updated", &current);
+                        last = current;
+                    }
+                }
+            });
+
             // Background 1 Hz telemetry streamer (pauses via Condvar when pill is hidden)
             let app_handle = app.handle().clone();
             let stream_ctx = ctx.clone();
@@ -714,7 +789,9 @@ pub fn run() {
             get_ollama_status_cmd,
             start_ollama_cmd,
             ask_local_ai_cmd,
-            test_approval_toast_cmd
+            test_approval_toast_cmd,
+            get_now_playing_cmd,
+            media_control_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running CommandHUD");

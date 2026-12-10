@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
-use tauri::{Emitter, LogicalSize, Manager, Size};
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 const APPROVAL_TTL_SECS: u64 = 15;
@@ -344,8 +344,9 @@ fn tool_definitions() -> Value {
 
 async fn request_human_approval(state: &McpState, req: ApprovalRequest, rx: tokio::sync::oneshot::Receiver<bool>) -> bool {
     if let Some(app) = &state.app {
+        state.ctx.approval_active.store(true, Ordering::SeqCst);
+        crate::sync_pill_height(app, &state.ctx);
         if let Some(pill) = app.get_webview_window("pill") {
-            let _ = pill.set_size(Size::Logical(LogicalSize::new(392.0, 168.0)));
             let _ = pill.unminimize();
             let _ = pill.show();
         }
@@ -360,9 +361,8 @@ async fn request_human_approval(state: &McpState, req: ApprovalRequest, rx: toki
 
     if let Some(app) = &state.app {
         let _ = app.emit("hud://approval-resolved", &req.id);
-        if let Some(pill) = app.get_webview_window("pill") {
-            let _ = pill.set_size(Size::Logical(LogicalSize::new(392.0, 48.0)));
-        }
+        state.ctx.approval_active.store(false, Ordering::SeqCst);
+        crate::sync_pill_height(app, &state.ctx);
     }
 
     approved
@@ -681,6 +681,8 @@ mod tests {
             mcp_port: port,
             mcp_token: "test-secret-token-1234567890abcdef".to_string(),
             mcp_online: AtomicBool::new(true),
+            approval_active: AtomicBool::new(false),
+            media_active: AtomicBool::new(false),
         });
 
         let router = build_router(McpState {
