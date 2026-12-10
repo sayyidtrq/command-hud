@@ -211,14 +211,14 @@ export function FloatingPill() {
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              api.openPalette("shortcuts");
+              api.openPalette("ai");
             }}
             title={
               mcpOnline
-                ? "Command Palette (Alt+Shift+Space) · MCP Online"
-                : "Command Palette (Alt+Shift+Space) · MCP Offline"
+                ? "AI & MCP Hub (Alt+5) · MCP Online"
+                : "AI & MCP Hub (Alt+5) · MCP Offline"
             }
-            className="h-6 px-1.5 rounded-full flex items-center gap-1 hover:bg-white/10 transition-colors cursor-pointer"
+            className="h-6 px-1.5 rounded-full flex items-center hover:bg-white/10 transition-colors cursor-pointer"
           >
             <Zap
               className={clsx(
@@ -226,6 +226,17 @@ export function FloatingPill() {
                 mcpOnline ? "text-[#10B981]" : "text-[#8B92A5]/50"
               )}
             />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              api.openPalette("shortcuts");
+            }}
+            title="Command Palette (Alt+Shift+Space)"
+            className="h-6 px-1.5 rounded-full flex items-center hover:bg-white/10 transition-colors cursor-pointer"
+          >
             <Command className="w-3 h-3 text-[#8B92A5]" />
           </button>
         </div>

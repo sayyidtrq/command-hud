@@ -12,6 +12,7 @@ import {
   Search,
   ShieldAlert,
   Skull,
+  Sparkles,
   Terminal,
   Trash2,
   X,
@@ -19,6 +20,7 @@ import {
 } from "lucide-react";
 import clsx from "clsx";
 import { api } from "../api";
+import { AiMcpPanel } from "./AiMcpPanel";
 import type {
   ListeningPort,
   PaletteTab,
@@ -34,6 +36,7 @@ const TABS: Array<{ id: PaletteTab; label: string; keyHint: string }> = [
   { id: "ports", label: "Ports", keyHint: "Alt+2" },
   { id: "processes", label: "Processes", keyHint: "Alt+3" },
   { id: "tasks", label: "Tasks", keyHint: "Alt+4" },
+  { id: "ai", label: "AI / MCP", keyHint: "Alt+5" },
 ];
 
 interface BannerState {
@@ -265,7 +268,7 @@ export function CommandPalette() {
         api.hidePalette();
         return;
       }
-      if (e.altKey && ["1", "2", "3", "4"].includes(e.key)) {
+      if (e.altKey && ["1", "2", "3", "4", "5"].includes(e.key)) {
         e.preventDefault();
         const idx = Number(e.key) - 1;
         setTab(TABS[idx].id);
@@ -276,7 +279,10 @@ export function CommandPalette() {
         loadActiveTab(tab);
         return;
       }
-      if (document.activeElement === taskInputRef.current) {
+      if (
+        document.activeElement === taskInputRef.current ||
+        document.activeElement?.getAttribute("data-local-ai-input") === "true"
+      ) {
         return;
       }
       if (e.key === "ArrowDown") {
@@ -360,6 +366,7 @@ export function CommandPalette() {
                   {item.id === "ports" && <Network className="w-3.5 h-3.5" />}
                   {item.id === "processes" && <Activity className="w-3.5 h-3.5" />}
                   {item.id === "tasks" && <CheckCircle2 className="w-3.5 h-3.5" />}
+                  {item.id === "ai" && <Sparkles className="w-3.5 h-3.5" />}
                   <span>{item.label}</span>
                   <span className="text-[10px] font-mono-tabular opacity-60">
                     {item.keyHint}
@@ -656,6 +663,11 @@ export function CommandPalette() {
                 </div>
               ))
             ))}
+          {tab === "ai" && (
+            <AiMcpPanel
+              onNotify={(tone, text) => setBanner({ tone, text })}
+            />
+          )}
         </div>
 
         {/* Footer */}

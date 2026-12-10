@@ -76,4 +76,46 @@ export interface ApprovalRequest {
   expires_at_ms: number;
 }
 
-export type PaletteTab = "shortcuts" | "ports" | "processes" | "tasks";
+export interface AuditEntry {
+  id: number;
+  source: string;
+  action_name: string;
+  payload: string | null;
+  outcome: string;
+  created_at: number;
+}
+
+export interface McpSetupInfo {
+  online: boolean;
+  url: string;
+  token: string;
+  exe_path: string;
+  config_dir: string;
+  claude_code_cmd: string;
+  codex_toml: string;
+  claude_desktop_json: string;
+  gemini_cli_json: string;
+}
+
+export interface OllamaStatus {
+  installed: boolean;
+  running: boolean;
+  models: string[];
+  error: string | null;
+}
+
+export interface AiActionPreview {
+  action_type: string;
+  summary: string;
+  executed: boolean;
+  requires_confirm: boolean;
+  payload: Record<string, unknown>;
+}
+
+export interface LocalAiReply {
+  model: string;
+  reply: string;
+  action: AiActionPreview | null;
+}
+
+export type PaletteTab = "shortcuts" | "ports" | "processes" | "tasks" | "ai";

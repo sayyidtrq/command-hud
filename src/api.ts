@@ -2,9 +2,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ApprovalRequest,
+  AuditEntry,
   HudOverview,
   KillResult,
   ListeningPort,
+  LocalAiReply,
+  McpSetupInfo,
+  OllamaStatus,
   PaletteTab,
   ProcessInfo,
   ShortcutEntry,
@@ -231,6 +235,76 @@ export const api = {
     return invoke<boolean>("resolve_approval_cmd", { id, approved });
   },
 
+  async listAudit(limit = 20): Promise<AuditEntry[]> {
+    if (!isTauriRuntime()) {
+      return [
+        {
+          id: 1,
+          source: "mcp",
+          action_name: "add_task",
+          payload: '{"title":"Preview MCP action"}',
+          outcome: "ok",
+          created_at: Date.now() - 45_000,
+        },
+      ];
+    }
+    return invoke<AuditEntry[]>("list_audit_cmd", { limit });
+  },
+
+  async getMcpSetup(): Promise<McpSetupInfo> {
+    if (!isTauriRuntime()) {
+      return {
+        online: true,
+        url: "http://127.0.0.1:47821/mcp",
+        token: "preview-token-0123456789abcdef",
+        exe_path: "C:\\path\\to\\command-hud.exe",
+        config_dir: "%APPDATA%\\CommandHUD",
+        claude_code_cmd:
+          'claude mcp add --transport http command-hud http://127.0.0.1:47821/mcp --header "Authorization: Bearer preview-token"',
+        codex_toml:
+          '[mcp_servers.command-hud]\ncommand = "C:\\\\path\\\\to\\\\command-hud.exe"\nargs = ["--mcp-stdio"]',
+        claude_desktop_json:
+          '{\n  "mcpServers": {\n    "command-hud": {\n      "command": "C:\\\\path\\\\to\\\\command-hud.exe",\n      "args": ["--mcp-stdio"]\n    }\n  }\n}',
+        gemini_cli_json:
+          '{\n  "mcpServers": {\n    "command-hud": {\n      "command": "C:\\\\path\\\\to\\\\command-hud.exe",\n      "args": ["--mcp-stdio"]\n    }\n  }\n}',
+      };
+    }
+    return invoke<McpSetupInfo>("get_mcp_setup_cmd");
+  },
+
+  async getOllamaStatus(): Promise<OllamaStatus> {
+    if (!isTauriRuntime()) {
+      return {
+        installed: true,
+        running: false,
+        models: [],
+        error: "Ollama preview offline",
+      };
+    }
+    return invoke<OllamaStatus>("get_ollama_status_cmd");
+  },
+
+  async startOllama(): Promise<string> {
+    if (!isTauriRuntime()) return "[Preview] Started Ollama";
+    return invoke<string>("start_ollama_cmd");
+  },
+
+  async askLocalAi(model: string, prompt: string): Promise<LocalAiReply> {
+    if (!isTauriRuntime()) {
+      return {
+        model,
+        reply: `[Preview] Checked live system state for: ${prompt}`,
+        action: null,
+      };
+    }
+    return invoke<LocalAiReply>("ask_local_ai_cmd", { model, prompt });
+  },
+
+  async testApprovalToast(): Promise<string> {
+    if (!isTauriRuntime()) return "[Preview] Approval toast triggered";
+    return invoke<string>("test_approval_toast_cmd");
+  },
+
   async onMetrics(cb: (m: SystemMetrics) => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<SystemMetrics>("sys://metrics", (e) => cb(e.payload));
@@ -264,5 +338,10 @@ export const api = {
   async onPaletteOpened(cb: () => void): Promise<UnlistenFn> {
     if (!isTauriRuntime()) return () => {};
     return listen<boolean>("palette://opened", () => cb());
+  },
+
+  async onAuditUpdated(cb: () => void): Promise<UnlistenFn> {
+    if (!isTauriRuntime()) return () => {};
+    return listen<boolean>("audit://updated", () => cb());
   },
 };

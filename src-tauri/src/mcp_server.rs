@@ -345,7 +345,7 @@ fn tool_definitions() -> Value {
 async fn request_human_approval(state: &McpState, req: ApprovalRequest, rx: tokio::sync::oneshot::Receiver<bool>) -> bool {
     if let Some(app) = &state.app {
         if let Some(pill) = app.get_webview_window("pill") {
-            let _ = pill.set_size(Size::Logical(LogicalSize::new(368.0, 168.0)));
+            let _ = pill.set_size(Size::Logical(LogicalSize::new(392.0, 168.0)));
             let _ = pill.unminimize();
             let _ = pill.show();
         }
@@ -361,7 +361,7 @@ async fn request_human_approval(state: &McpState, req: ApprovalRequest, rx: toki
     if let Some(app) = &state.app {
         let _ = app.emit("hud://approval-resolved", &req.id);
         if let Some(pill) = app.get_webview_window("pill") {
-            let _ = pill.set_size(Size::Logical(LogicalSize::new(368.0, 48.0)));
+            let _ = pill.set_size(Size::Logical(LogicalSize::new(392.0, 48.0)));
         }
     }
 
@@ -441,6 +441,7 @@ async fn dispatch_tool(state: &McpState, name: &str, args: Value) -> Value {
                     if let Some(app) = &state.app {
                         let count = ctx.store.count_active_tasks().unwrap_or(0);
                         let _ = app.emit("tasks://updated", count);
+                        let _ = app.emit("audit://updated", true);
                     }
                     tool_json(&task)
                 }
@@ -466,6 +467,7 @@ async fn dispatch_tool(state: &McpState, name: &str, args: Value) -> Value {
                     if let Some(app) = &state.app {
                         let count = ctx.store.count_active_tasks().unwrap_or(0);
                         let _ = app.emit("tasks://updated", count);
+                        let _ = app.emit("audit://updated", true);
                     }
                     tool_json(&task)
                 }
@@ -515,10 +517,16 @@ async fn dispatch_tool(state: &McpState, name: &str, args: Value) -> Value {
             match execute_shortcut(&entry) {
                 Ok(msg) => {
                     let _ = ctx.store.log_audit("mcp", "run_shortcut", Some(id), "ok");
+                    if let Some(app) = &state.app {
+                        let _ = app.emit("audit://updated", true);
+                    }
                     tool_text(msg, false)
                 }
                 Err(e) => {
                     let _ = ctx.store.log_audit("mcp", "run_shortcut", Some(id), "error");
+                    if let Some(app) = &state.app {
+                        let _ = app.emit("audit://updated", true);
+                    }
                     tool_text(e, true)
                 }
             }

@@ -1,3 +1,4 @@
+pub mod ai_local;
 pub mod approval;
 pub mod config;
 pub mod inspector;
@@ -7,6 +8,9 @@ pub mod shortcuts;
 pub mod store;
 pub mod telemetry;
 
+use crate::ai_local::{
+    ask_local_ollama, get_ollama_status, start_ollama_daemon, LocalAiReply, OllamaStatus,
+};
 use crate::approval::ApprovalBroker;
 use crate::config::{app_data_dir, db_path, ensure_mcp_token, mcp_port, shortcuts_path, token_path};
 use crate::inspector::{
@@ -48,6 +52,19 @@ pub struct HudOverview {
     pub mcp_url: String,
     pub config_dir: String,
     pub token_file: String,
+}
+
+#[derive(Serialize)]
+pub struct McpSetupInfo {
+    pub online: bool,
+    pub url: String,
+    pub token: String,
+    pub exe_path: String,
+    pub config_dir: String,
+    pub claude_code_cmd: String,
+    pub codex_toml: String,
+    pub claude_desktop_json: String,
+    pub gemini_cli_json: String,
 }
 
 fn show_pill(app: &tauri::AppHandle) {
@@ -253,6 +270,118 @@ fn resolve_approval_cmd(
     approved: bool,
 ) -> bool {
     ctx.approvals.resolve(&id, approved)
+}
+
+#[tauri::command]
+fn get_mcp_setup_cmd(ctx: State<Arc<AppContext>>) -> McpSetupInfo {
+    let url = format!("http://127.0.0.1:{}/mcp", ctx.mcp_port);
+    let token = ctx.mcp_token.clone();
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "command-hud.exe".to_string());
+    let exe_json_escaped = exe.replace('\\', "\\\\");
+
+    let claude_code_cmd = format!(
+        "claude mcp add --transport http command-hud {url} --header \"Authorization: Bearer {token}\""
+    );
+    let codex_toml = format!(
+        "[mcp_servers.command-hud]\ncommand = \"{exe_json_escaped}\"\nargs = [\"--mcp-stdio\"]"
+    );
+    let stdio_json = format!(
+        "{{\n  \"mcpServers\": {{\n    \"command-hud\": {{\n      \"command\": \"{exe_json_escaped}\",\n      \"args\": [\"--mcp-stdio\"]\n    }}\n  }}\n}}"
+    );
+
+    McpSetupInfo {
+        online: ctx.mcp_online.load(Ordering::SeqCst),
+        url,
+        token,
+        exe_path: exe,
+        config_dir: ctx.config_dir.to_string_lossy().into_owned(),
+        claude_code_cmd,
+        codex_toml,
+        claude_desktop_json: stdio_json.clone(),
+        gemini_cli_json: stdio_json,
+    }
+}
+
+#[tauri::command]
+async fn get_ollama_status_cmd() -> OllamaStatus {
+    tokio::task::spawn_blocking(get_ollama_status)
+        .await
+        .unwrap_or(OllamaStatus {
+            installed: false,
+            running: false,
+            models: vec![],
+            error: Some("Failed probing Ollama status.".to_string()),
+        })
+}
+
+#[tauri::command]
+fn start_ollama_cmd() -> Result<String, String> {
+    start_ollama_daemon()
+}
+
+#[tauri::command]
+async fn ask_local_ai_cmd(
+    app: tauri::AppHandle,
+    ctx: State<'_, Arc<AppContext>>,
+    model: String,
+    prompt: String,
+) -> Result<LocalAiReply, String> {
+    let ctx_clone = ctx.inner().clone();
+    let res = tokio::task::spawn_blocking(move || ask_local_ollama(&ctx_clone, &model, &prompt))
+        .await
+        .map_err(|e| format!("Local AI worker panicked: {e}"))??;
+
+    if let Some(act) = &res.action {
+        if act.executed {
+            let count = ctx.store.count_active_tasks().unwrap_or(0);
+            let _ = app.emit("tasks://updated", count);
+            let _ = app.emit("audit://updated", true);
+        }
+    }
+
+    Ok(res)
+}
+
+#[tauri::command]
+async fn test_approval_toast_cmd(
+    app: tauri::AppHandle,
+    ctx: State<'_, Arc<AppContext>>,
+) -> Result<String, String> {
+    let (req, rx) = ctx.approvals.register(
+        "mcp",
+        "Dry-Run MCP Approval Test".to_string(),
+        "No process will be killed — click Allow or Deny on the pill".to_string(),
+        "high",
+        15,
+    );
+
+    if let Some(pill) = app.get_webview_window("pill") {
+        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, 168.0)));
+        let _ = pill.unminimize();
+        let _ = pill.show();
+    }
+    let _ = app.emit("hud://approval-request", &req);
+
+    let approved = ctx.approvals.await_decision(&req.id, rx, req.ttl_secs).await;
+
+    let _ = app.emit("hud://approval-resolved", &req.id);
+    if let Some(pill) = app.get_webview_window("pill") {
+        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, 48.0)));
+    }
+
+    let outcome = if approved { "approved" } else { "denied_or_timeout" };
+    let _ = ctx
+        .store
+        .log_audit("mcp", "dry_run_approval_test", None, outcome);
+    let _ = app.emit("audit://updated", true);
+
+    Ok(if approved {
+        "Approval toast test: APPROVED by user.".to_string()
+    } else {
+        "Approval toast test: DENIED or timed out.".to_string()
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -498,7 +627,12 @@ pub fn run() {
             run_shortcut_cmd,
             open_config_dir_cmd,
             list_audit_cmd,
-            resolve_approval_cmd
+            resolve_approval_cmd,
+            get_mcp_setup_cmd,
+            get_ollama_status_cmd,
+            start_ollama_cmd,
+            ask_local_ai_cmd,
+            test_approval_toast_cmd
         ])
         .run(tauri::generate_context!())
         .expect("error while running CommandHUD");
