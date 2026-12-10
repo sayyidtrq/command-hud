@@ -14,6 +14,7 @@ import {
   Network,
   Play,
   Plus,
+  Power,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -1006,7 +1007,18 @@ export function CommandPalette() {
               MCP {mcpOnline ? "LIVE" : "OFFLINE"} · {mcpUrl}
             </span>
           </div>
-          <span>↑↓ Nav · ↵ Run · Esc Close</span>
+          <div className="flex items-center gap-3">
+            <span>↑↓ Nav · ↵ Run · Esc Close</span>
+            <button
+              type="button"
+              onClick={() => api.quitApp()}
+              title="Quit CommandHUD completely"
+              className="px-1.5 py-0.5 rounded-md text-[#8B92A5] hover:text-[#FCA5A5] hover:bg-[#EF4444]/15 flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Power className="w-3 h-3" />
+              <span>Quit</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

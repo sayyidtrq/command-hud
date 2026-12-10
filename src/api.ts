@@ -82,6 +82,16 @@ export const api = {
     return invoke("hide_palette");
   },
 
+  async hidePill(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke("hide_pill_cmd");
+  },
+
+  async quitApp(): Promise<void> {
+    if (!isTauriRuntime()) return;
+    return invoke("quit_app_cmd");
+  },
+
   async listProcesses(
     limit = 40,
     sortBy: ProcessSortField = "cpu",

@@ -58,7 +58,7 @@ pub fn sync_pill_height(app: &tauri::AppHandle, ctx: &AppContext) {
         48.0
     };
     if let Some(pill) = app.get_webview_window("pill") {
-        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(392.0, height)));
+        let _ = pill.set_size(tauri::Size::Logical(tauri::LogicalSize::new(412.0, height)));
     }
 }
 
@@ -144,6 +144,18 @@ fn hide_palette(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("palette") {
         let _ = window.hide();
     }
+}
+
+#[tauri::command]
+fn hide_pill_cmd(app: tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("pill") {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+fn quit_app_cmd(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -769,6 +781,8 @@ pub fn run() {
             get_hud_overview,
             open_palette,
             hide_palette,
+            hide_pill_cmd,
+            quit_app_cmd,
             list_processes_cmd,
             list_ports_cmd,
             kill_process_cmd,

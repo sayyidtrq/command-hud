@@ -5,6 +5,7 @@ import {
   BatteryCharging,
   CheckSquare,
   Command,
+  Minus,
   Music,
   Pause,
   Play,
@@ -246,6 +247,18 @@ export function FloatingPill() {
             className="h-6 px-1.5 rounded-full flex items-center hover:bg-white/10 transition-colors cursor-pointer"
           >
             <Command className="w-3 h-3 text-[#8B92A5]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              api.hidePill();
+            }}
+            title="Hide pill to tray (reopen from tray or Alt+Shift+Space)"
+            className="h-6 px-1 rounded-full flex items-center text-[#8B92A5]/60 hover:text-[#F3F4F6] hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Minus className="w-3 h-3" />
           </button>
         </div>
       </div>

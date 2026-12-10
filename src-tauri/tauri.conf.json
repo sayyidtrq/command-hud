@@ -15,7 +15,7 @@
         "label": "pill",
         "title": "CommandHUD",
         "url": "index.html?view=pill",
-        "width": 392,
+        "width": 412,
         "height": 48,
         "decorations": false,
         "transparent": true,
